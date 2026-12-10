@@ -18,33 +18,40 @@
 #include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_render.h>
 #include <math.h>
-SDL_Window *window = NULL;
-SDL_Renderer *Render = NULL;
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "stb_truetype.h"
  //--------------------------//
 //    Basic For Elements    //
 enum RenderFunctions{
-    RENDER_SQUARE,
-    RENDER_RSQUARE,//NON-FUNCTIONAL
-    RENDER_LINE,
-    RENDER_DOT,
-    RENDER_GEOMETRY,
-    RENDER_BUTTON,
-    RENDER_RBUTTON,
-    RENDER_LABEL,
-    RENDER_TEXTBOX,//NON-FUNCTIONAL
-    RENDER_DROPDOWN,//NON-FUNCTIONAL
+    RENDER_RECTANGLE,//     4 SIDED 4 VERTICE SHAPE
+    RENDER_RSRECTANGLE,//   NON-FUNCTIONAL | A RECTANGLE WITH ROUNDED CORNERS 
+    RENDER_LINE, //         SINGLE LINE SPECIFIED BY TWO POINTS
+    RENDER_DOT, //          REALLY LOOKING FOR TIPS.. FOR A DOT...?
+    RENDER_GEOMETRY, //     ANY GEOMETRIC SHAPE WITH A VARIABLE AMMOUNT OF SIDES AND VERTICES BUT EVERY VERTICE NEEDS TO HAVE THE SAME ANGLE
+    RENDER_BUTTON, //       SIMPLE BUTTON
+    RENDER_RBUTTON, //      RADIO BUTTON, WORKS LIKE A TOGGLE SWITCH
+    RENDER_BILLBOARD,//     NON-SELECTABLE OR COPIABLE TEXT
+    RENDER_TEXT, //         NON-DYNAMIC STRING OF TEXT DEFINED AT COMPILE TIME
+    RENDER_TEXTBOX,//       NON-FUNCTIONAL | DYNAMIC TEXT DEFINED BY THE USER AT RUN TIME
+    RENDER_DROPDOWN,//      NON-FUNCTIONAL | MULTIPLE SELECTIONS AT A BUTTON PRESS, ONCE SELECTED THAT BECOMES THE DROPDOWN
 };
 typedef struct{
     float A;
     float R;
     float G;
     float B;
-}Color;
+}Color_RGBA;
+typedef struct{
+    float R;
+    float G;
+    float B;
+}Color_RGB;
 //--------------------------//
 //    Basics for Shapes    //
 enum ShapeTypes{
     PADDINGSHAPE_T,
     SQUARE_T,
+    R_SQUARE_T,
     LINE_T,
     POINT_T
 };
@@ -63,13 +70,13 @@ typedef struct{
     ShapeU Form;
     int SHTYPE;
     int RenderFunction;
-    Color Color;
+    Color_RGBA Color;
 }ShapeElement;
 typedef struct{
     ShapeU *Form;
     int *SHTYPE;
     int *RenderFunction;
-    Color *Color;
+    Color_RGBA *Color;
     int TotalArrayLength;
     int Indexes;
 }ShapeList;
@@ -84,7 +91,7 @@ enum ObjectTypes{
   PADDINGOBJ_T,
   BUTTON_T,
   RBUTTON_T,
-  LABEL_T,
+  BILLBOARD_T,
   TEXTBOX_T
 };               //All of the different Objects in the form of a enums for easy filtering
 typedef struct{
@@ -109,39 +116,41 @@ typedef struct{
     float Width;
     float Height;
     int Border_Thickness;
-    Color ARGB_BackGround;
-    Color ARGB_Border;
+    Color_RGBA ARGB_BackGround;
+    Color_RGBA ARGB_Border;
 }SDL_TextBox;      //Standard data to render a TextBox
 typedef struct{
     const char *String;
-    int Lenght;
-    Color ARGB;
+    int Length;
+    Color_RGBA RGB;
     int FontSize;
     float X;
     float Y;
-    SDL_Texture *Texture;
-    float Width;
-    float Height;
-}SDL_Label;        //Standard data to render a Label
+    SDL_Texture **Textures;         //Populated by the render function
+    int *Advances;                  //Populated by the render function
+    int *TX_YOff;                   //Populated by the render function
+    float *Width;                   //Populated by the render function
+    float *Height;                  //Populated by the render function
+}SDL_BillBoard;    //Standard data to render a BillBoard
 typedef struct{
     float X;
     float Y;
-    Color ARGB_Used;
-    Color ARGB_Normal;
-    Color ARGB_HighLight;
-    Color ARGB_Disabled;
+    Color_RGBA ARGB_Used;
+    Color_RGBA ARGB_Normal;
+    Color_RGBA ARGB_HighLight;
+    Color_RGBA ARGB_Disabled;
 }SDL_Button;       //Standard data to render a Button
 typedef struct{
     float X;
     float Y;
     int Size;
     bool State;
-    Color ARGB_Front;
-    Color ARGB_Back;
+    Color_RGBA ARGB_Front;
+    Color_RGBA ARGB_Back;
 }SDL_RadioButton;  //Standard data to render a Radio Button
 typedef union{
     SDL_TextBox TextBox;
-    SDL_Label Label;
+    SDL_BillBoard BillBoard;
     SDL_Button Button;
     SDL_RadioButton RadioButton;
 }ObjectU;
@@ -191,28 +200,82 @@ typedef struct{
 }Error;
 int WnWidth = 1200;                 //Screen Standard Width
 int WnHeight = 600;                 //Screen Standard Height
+SDL_Window *window = NULL;
+SDL_Renderer *Render = NULL;
+stbtt_fontinfo INFO;
 ObjectList OBJFront;
 ShapeList SHFront;
 ObjectList OBJBack;
 ShapeList SHBack;
-TTF_Font *MainFont;
-SDL_AppResult SetFont()
+Error TrueTypeBegin(char *FontPath, int FontLenght)
 {
-    if(!TTF_Init())
+    Error Err = {._Error = true,.SDL_State=SDL_APP_FAILURE};
+    if(FontLenght == 0)
     {
-        SDL_Log("Error in the Font Loader");
-        return SDL_APP_FAILURE;
+        Err.Message = "Erro Encontrando Fonte. Tamanho do Caminho Incorreto";
+        Err.MessageLength = 52;
+        return Err;
     }
-    TTF_Font *Font = TTF_OpenFont("Resources/Roboto-Regular.ttf", 24);
-    if(!Font)
+    char TTFCHeck[3] = {0};
+    int CheckCounter = 0;
+    bool T = true;
+    for(int i =0;i<=FontLenght;i++)
     {
-        SDL_Log("Error Loading Font");
-        return SDL_APP_FAILURE;
+        T = true;
+        if(CheckCounter<2)
+        {
+            TTFCHeck[CheckCounter] = FontPath[i];
+            CheckCounter++;
+        }
+        else
+        {
+            TTFCHeck[0] = TTFCHeck[1];
+            TTFCHeck[1] = TTFCHeck[2];
+            TTFCHeck[CheckCounter] = FontPath[i];
+        }
+        char Check = FontPath[i];
+        if(i>=3)
+        {
+
+            char TTF[3] = "ttf";
+            for(int x=0;x<=2;x++)
+            {
+                char Compare = TTFCHeck[x];
+                if(TTF[x] != TTFCHeck[x])
+                {
+                    T = false;
+                    break;
+                }
+            }
+            if(T){break;}
+        }
     }
-    MainFont = Font;
-    return  SDL_APP_CONTINUE;
+    if(!T)
+    {
+        Err.Message = "Erro Encontrando Fonte";
+        Err.MessageLength = 22;
+        return Err;
+    }
+    FILE *F = fopen(FontPath,"rb");
+    if(!F)
+    {
+        Err.Message = "Erro Carregando Fonte. Ponteiro Invalido";
+        Err.MessageLength = 40;
+        return Err;
+    }
+    fseek(F, 0, SEEK_END);//Go to the end of the file
+    long SZ = ftell(F);//Get the offset from beggining to current position (the end)
+    rewind(F);//Reset the read/write pointer
+    unsigned char *Data = malloc((size_t)SZ);//Allocate the offfset, which is the entire file
+    fread(Data,1,(size_t)SZ,F);
+    fclose(F);//Close since the data loading will be done by a function in the library
+    int FontOffSet = stbtt_GetFontOffsetForIndex(Data, 0);
+    stbtt_InitFont(&INFO, Data, FontOffSet);
+    Err._Error = false;
+    Err.SDL_State = SDL_APP_CONTINUE;
+    return Err;
 }
-Error ExpandShapeList(int Depth,int ExpandFactor)
+Error ExpandShapeList(int Depth,int ExpandFactor)//Maybe a linked list would be more effective
 {
     Error Err = (Error){
         ._Error = true,
@@ -223,7 +286,7 @@ Error ExpandShapeList(int Depth,int ExpandFactor)
         ShapeU *NewForm = malloc(sizeof(ShapeU)*(SHFront.TotalArrayLength+ExpandFactor));
         int *NewSHTYPE = malloc(sizeof(int)*(SHFront.TotalArrayLength+ExpandFactor));
         int *NewRenderFunction = malloc(sizeof(int)*(SHFront.TotalArrayLength+ExpandFactor));
-        Color *NewColor = malloc(sizeof(Color)*(SHFront.TotalArrayLength+ExpandFactor));
+        Color_RGBA *NewColor = malloc(sizeof(Color_RGBA)*(SHFront.TotalArrayLength+ExpandFactor));
         if(NewForm == NULL ||NewSHTYPE == NULL || NewRenderFunction)
         {
             Err.Message = "Error In Memory Allocation to Expand ShapeU\n";
@@ -247,7 +310,7 @@ Error ExpandShapeList(int Depth,int ExpandFactor)
         ShapeU *NewForm = malloc(sizeof(ShapeU)*(SHBack.TotalArrayLength+ExpandFactor));
         int *NewSHTYPE = malloc(sizeof(int)*(SHBack.TotalArrayLength+ExpandFactor));
         int *NewRenderFunction = malloc(sizeof(int)*(SHBack.TotalArrayLength+ExpandFactor));
-        Color *NewColor = malloc(sizeof(Color)*(SHBack.TotalArrayLength+ExpandFactor));
+        Color_RGBA *NewColor = malloc(sizeof(Color_RGBA)*(SHBack.TotalArrayLength+ExpandFactor));
         if(NewForm == NULL ||NewSHTYPE == NULL || NewRenderFunction)
         {
             Err.Message = "Error In Memory Allocation to Expand ShapeList\n";
@@ -268,7 +331,7 @@ Error ExpandShapeList(int Depth,int ExpandFactor)
     }
     return Err;
 }
-Error ExpandObjectList(int Depth,int ExpandFactor)
+Error ExpandObjectList(int Depth,int ExpandFactor)//Maybe a linked list would be more effective
 {
     Error Err = (Error){
         ._Error = true,
@@ -501,7 +564,7 @@ Error Add_Object(ObjectElement Obj, int Depth)
     Err._Error = false;
     return Err;
 }
-Error Render_Polygon(float PosX, float PosY,int Radius, int Ver_Count, Color Color)
+Error Render_Polygon(float PosX, float PosY,int Radius, int Ver_Count, Color_RGBA Color)
 {
     Error Err = (Error){
         ._Error = true,
@@ -598,51 +661,121 @@ Error SDL_RenderRadioBtn(SDL_RadioButton *RD)
     Err.SDL_State = SDL_APP_CONTINUE;
     return Err;
 }
-Error Render_Label(SDL_Label *LB)
+Error Render_BillBoard(SDL_BillBoard *BB)
 {
-    Error Err = (Error){
-        ._Error = true,
-        .SDL_State = SDL_APP_FAILURE
-    };
-    SDL_Color CL = (SDL_Color){
-        .a = LB->ARGB.A,
-        .r = LB->ARGB.R,
-        .g = LB->ARGB.G,
-        .b = LB->ARGB.B,
-    };
-    SDL_Surface *SF = TTF_RenderText_Blended(MainFont,LB->String,0,CL);
-    if(SF == NULL)
+    Error Err = {.SDL_State = SDL_APP_FAILURE,._Error=true};
+    if(BB->Textures)
     {
-        Err.Message = "Surface Creation of Label Texture Died\n";
-        Err.MessageLength = 40;
+       goto RenderStep;
+    }
+    BB->Textures = malloc((size_t) BB->Length * sizeof(SDL_Texture));
+    if(!BB->Textures)
+    {
+        Err.Message = "Erro Alocando Espaço Para Texturas";
+        Err.MessageLength = 34;
         return Err;
     }
-    LB->Width = SF->w;
-    LB->Height = SF->h;
-    LB->Texture = SDL_CreateTextureFromSurface(Render,SF);
-    if(LB->Texture == NULL)
+    BB->Advances = malloc((size_t) BB->Length * sizeof(int));
+    if(!BB->Advances)
     {
-        Err.Message = "Texture Creation of Label Texture Died\n";
-        Err.MessageLength = 40;
-        SDL_DestroySurface(SF);
+        Err.Message = "Erro Alocando Espaço Para os Dados da Textura (Advances)";
+        Err.MessageLength = 56;
         return Err;
     }
-    SDL_DestroySurface(SF);
-    SDL_SetRenderScale(Render, LB->FontSize/(float)24, LB->FontSize/(float)24);
-    SDL_RenderTexture(
-        Render,
-        LB->Texture,
-        NULL,
-        &(SDL_FRect){
-            .x = LB->X,
-            .y = LB->Y,
-            .w = LB->Width,
-            .h = LB->Height
+    BB->TX_YOff = malloc((size_t) BB->Length * sizeof(int));
+    if(!BB->TX_YOff)
+    {
+        Err.Message = "Erro Alocando Espaço Para os Dados da Textura (YOff)";
+        Err.MessageLength = 52;
+        return Err;
+    }
+    BB->Width = malloc((size_t) BB->Length * sizeof(int));
+    if(!BB->Width)
+    {
+        Err.Message = "Erro Alocando Espaço Para os Dados da Textura (Width)";
+        Err.MessageLength = 53;
+        return Err;
+    }
+    BB->Height = malloc((size_t) BB->Length * sizeof(int));
+    if(!BB->Height)
+    {
+        Err.Message = "Erro Alocando Espaço Para os Dados da Textura (Height)";
+        Err.MessageLength = 54;
+        return Err;
+    }
+    float Scale = stbtt_ScaleForPixelHeight(&INFO, BB->FontSize);
+    for(int Letter=0;Letter< BB->Length;Letter++)
+    {
+        int W,H,XO,YO;
+        unsigned char *GrayScale = stbtt_GetCodepointBitmap(&INFO, Scale, Scale, BB->String[Letter], &W, &H, &XO, &YO);
+        unsigned char *RGB32 = malloc((size_t)sizeof(int)*W*H);
+        if(!RGB32)
+        {
+            Err.Message = "Erro Alocando Espaço Para Criar Textura (RGB32)";
+            Err.MessageLength = 53;
+            return Err;
         }
-    );
-    SDL_SetRenderScale(Render, 1, 1);
-    Err._Error = false;
-    Err.SDL_State = SDL_APP_CONTINUE;
+        for(int i =0; i<W*H; i++)
+        {
+            RGB32[i*4+0] = BB->RGB.R;
+            RGB32[i*4+1] = BB->RGB.G;
+            RGB32[i*4+2] = BB->RGB.B;
+            RGB32[i*4+3] = GrayScale[i];
+        }
+        SDL_Surface *SF = SDL_CreateSurfaceFrom(W, H, SDL_PIXELFORMAT_RGBA32, RGB32, W*4);
+        if(!SF)
+        {
+            Err.Message = "Erro Alocando Espaço Para Criar Textura (SF)";
+            Err.MessageLength = 44;
+            return Err;
+        }
+        SDL_Texture *TX = SDL_CreateTextureFromSurface(Render, SF);     
+        if(!TX)
+        {
+            Err.Message = "Erro Alocando Espaço Para Criar Textura (TX)";
+            Err.MessageLength = 44;
+            return Err;
+        }
+        SDL_DestroySurface(SF);
+        free(RGB32);
+        free(GrayScale);
+        int Kerning;
+        if(Letter == 0)
+        {
+            Kerning = 0;
+        }
+        else
+        {           
+            Kerning = stbtt_GetCodepointKernAdvance(&INFO, BB->String[Letter-1], BB->String[Letter]);
+            Kerning = Kerning * Scale;
+        }
+        int Advance, L_Bearing;
+        stbtt_GetCodepointHMetrics(&INFO, BB->String[Letter], &Advance, &L_Bearing);
+        Advance = Advance * Scale;
+        L_Bearing = L_Bearing * Scale;
+        if(Letter == 0)
+        {
+            BB->Advances[Letter] = L_Bearing;
+            BB->Advances[Letter+1] = BB->Advances[Letter] + Advance;
+        }
+        else
+        {
+            BB->Advances[Letter] = BB->Advances[Letter] + L_Bearing + Kerning;
+                if(Letter+1 != BB->Length)
+                {
+                    BB->Advances[Letter+1] = BB->Advances[Letter] + Advance;
+                }
+        }
+        BB->Textures[Letter] = TX;
+        BB->TX_YOff[Letter] = YO;
+        BB->Width[Letter] = W;
+        BB->Height[Letter] = H;
+    }
+    Err = (Error){
+        .SDL_State = SDL_APP_CONTINUE,
+        ._Error = false
+    };
+    RenderStep:
     return Err;
 }
 Error Render_TextBox(SDL_Texture *TXT)
@@ -698,8 +831,8 @@ Error Render_ObjectsNShapes()
             break;
             case TEXTBOX_T:
             break;
-            case LABEL_T:
-                Render_Label(&OBJBack.Object[i].Label);
+            case BILLBOARD_T:
+                Render_BillBoard(&OBJBack.Object[i].BillBoard);
             break;
         }
     }
@@ -742,8 +875,8 @@ Error Render_ObjectsNShapes()
             break;
             case TEXTBOX_T:
             break;
-            case LABEL_T:
-                Render_Label(&OBJFront.Object[i].Label);
+            case BILLBOARD_T:
+                Render_BillBoard(&OBJFront.Object[i].BillBoard);
             break;
         }
     }
