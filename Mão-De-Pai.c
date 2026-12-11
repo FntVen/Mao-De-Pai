@@ -131,6 +131,8 @@ typedef struct{
     int *TX_YOff;                   //Populated by the render function
     float *Width;                   //Populated by the render function
     float *Height;                  //Populated by the render function
+    float TotalWidth;               //Populated by the render function
+    float TotalHeight;              //Populated by the render function
 }SDL_BillBoard;    //Standard data to render a BillBoard
 typedef struct{
     float X;
@@ -770,12 +772,46 @@ Error Render_BillBoard(SDL_BillBoard *BB)
         BB->TX_YOff[Letter] = YO;
         BB->Width[Letter] = W;
         BB->Height[Letter] = H;
+        if(Letter == 0)
+        {
+            BB->TotalHeight = H;
+            BB->TotalWidth = W;
+        }
+        else
+        {
+            if(BB->TotalHeight < H)
+            {
+                BB->TotalHeight = H;
+            }
+            BB->TotalWidth = BB->TotalWidth + W + Advance;
+        }
     }
     Err = (Error){
         .SDL_State = SDL_APP_CONTINUE,
         ._Error = false
     };
     RenderStep:
+    /*
+        LinkedNode N = {
+            .HitBox = {
+              .x = DT->BasePosX,
+              .y = DT->BasePosY + *DT->TX_YOff,
+              .w = DT->TotalWidth,
+              .h = DT->TotalHeight 
+            },
+            .Element = DT
+        };
+        AddToLinkedList(N);
+     */
+    for(int Letter = 0; Letter < BB->Length; Letter++)
+    {
+        SDL_RenderTexture(Render, BB->Textures[Letter], NULL, &(SDL_FRect){
+            .x=BB->X + BB->Advances[Letter],
+            .y=BB->Y + BB->TX_YOff[Letter],
+            .w=BB->Width[Letter],
+            .h=BB->Height[Letter]
+        });
+    }
     return Err;
 }
 Error Render_TextBox(SDL_Texture *TXT)
